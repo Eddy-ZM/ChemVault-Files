@@ -1,0 +1,39 @@
+---
+import "../styles/chemvault-files.css";
+
+interface Props {
+  title: string;
+  share?: boolean;
+}
+
+const { title, share = false } = Astro.props;
+const canonical = new URL(Astro.url.pathname, "https://file.chemvault.science").href;
+const description = share
+  ? "Open a research file shared through ChemVault Files. Access and downloads depend on the owner's sharing settings."
+  : "Manage research files, spectra and datasets alongside the ChemVault knowledge library and molecular workbench.";
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f7f8fa" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <title>{title} · ChemVault Files</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title + " · ChemVault Files"} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={canonical} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href="/cv/mark.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/assets/chemvault-apple-touch-icon.png" />
+    <link rel="preload" as="style" href="/cv/shell.css" />
+    <link rel="stylesheet" href="/cv/design.css" />
+    <script is:inline defer src="/cv/suite.js"></script>
+  </head>
+  <body class:list={{ "share-body": share }}>
+    <slot />
+  </body>
+</html>

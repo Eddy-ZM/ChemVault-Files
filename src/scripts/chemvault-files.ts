@@ -539,6 +539,43 @@ function bindEvents(): void {
 
   document.addEventListener("keydown", (event) => {
     const target = event.target as HTMLElement | null;
+    if (event.defaultPrevented || target?.closest("cv-products, cv-tools")) return;
+    const modal = document.querySelector<HTMLElement>(".auth-modal:not([hidden])");
+    if (modal) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (modal.hasAttribute("data-cv-file-action-modal")) closeFileActionModal();
+        else closeModal(modal);
+      } else if (event.key === "Tab") {
+        keepFocusWithin(modal, event);
+      }
+      return;
+    }
+    if (isFloatingSidePanelLayout() && (!sidebarCollapsed || !inspectorCollapsed)) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeFloatingSidePanels();
+        return;
+      }
+      const panel = document.getElementById(sidebarCollapsed ? "file-inspector" : "file-sidebar");
+      if (event.key === "Tab" && panel) keepFocusWithin(panel, event);
+    }
+    const tab = target?.closest<HTMLElement>('[role="tab"]');
+    if (tab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      const tabs = [...tab.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+      const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
+        (tabs.indexOf(tab as HTMLButtonElement) + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      tabs[next]?.click();
+      tabs[next]?.focus();
+      return;
+    }
+    if (target?.matches("[data-cv-file-row]") && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      target.click();
+      return;
+    }
+    if (target?.closest("button, a, summary") && !event.ctrlKey && !event.metaKey && event.key !== "Escape") return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
       document.querySelector<HTMLInputElement>("[data-cv-search-input]")?.focus();
@@ -570,12 +607,6 @@ function bindEvents(): void {
       return;
     }
     if (event.key === "Escape" && !target?.closest("[data-cv-search-input]")) {
-      closeAuthModal();
-      closeRoleModal();
-      closeFolderModal();
-      closeUploadModal();
-      closeFileActionModal();
-      closeFloatingSidePanels();
       if (selectedFileIds.size) {
         selectedFileIds = new Set();
         selectedFileId = null;
@@ -1126,6 +1157,7 @@ async function loadRemoteState(): Promise<void> {
 }
 
 function shouldUseRemoteApi(): boolean {
+  if (import.meta.env.PUBLIC_FILES_ENABLE_API === "true") return true;
   if ((window as typeof window & { CHEMVAULT_FILES_ENABLE_API?: boolean }).CHEMVAULT_FILES_ENABLE_API === true) return true;
   return !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
 }
@@ -1183,12 +1215,14 @@ function renderAll(): void {
 
 function toggleSidebar(): void {
   sidebarCollapsed = nextSidePanelCollapsed(sidebarCollapsed, "toggle");
+  if (!sidebarCollapsed && isFloatingSidePanelLayout()) inspectorCollapsed = true;
   writeStoredBoolean(sidebarCollapsedStorageKey, sidebarCollapsed);
   updateSidePanels();
 }
 
 function toggleInspector(): void {
   inspectorCollapsed = nextSidePanelCollapsed(inspectorCollapsed, "toggle");
+  if (!inspectorCollapsed && isFloatingSidePanelLayout()) sidebarCollapsed = true;
   writeStoredBoolean(inspectorCollapsedStorageKey, inspectorCollapsed);
   updateSidePanels();
 }
@@ -1236,7 +1270,9 @@ function updateSidePanels(): void {
   shell?.setAttribute("data-cv-inspector-collapsed", inspectorCollapsed ? "true" : "false");
   shell?.setAttribute("data-cv-sidepanel-layout", floating ? "floating" : "docked");
 
-  sidebar?.setAttribute("aria-expanded", sidebarCollapsed ? "false" : "true");
+  const wasSidebarOpen = floating && sidebar?.dataset.cvSidebarState === "expanded";
+  const wasInspectorOpen = floating && inspector?.getAttribute("aria-hidden") === "false";
+  sidebar?.toggleAttribute("inert", floating && sidebarCollapsed);
   sidebar?.setAttribute("data-cv-sidebar-state", sidebarCollapsed ? "collapsed" : "expanded");
 
   inspector?.setAttribute("aria-hidden", inspectorCollapsed ? "true" : "false");
@@ -1254,6 +1290,12 @@ function updateSidePanels(): void {
   }
   if (scrim) {
     scrim.hidden = !floating || (sidebarCollapsed && inspectorCollapsed);
+  }
+  if (floating && previousLayout === "floating") {
+    if (!sidebarCollapsed && !wasSidebarOpen) sidebar?.focus();
+    else if (!inspectorCollapsed && !wasInspectorOpen) inspector?.querySelector<HTMLElement>("[data-cv-inspector-close]")?.focus();
+    else if (sidebarCollapsed && inspectorCollapsed && wasSidebarOpen) sidebarToggle?.focus();
+    else if (sidebarCollapsed && inspectorCollapsed && wasInspectorOpen) inspectorToggle?.focus();
   }
 }
 
@@ -1287,7 +1329,23 @@ function setAuthGateMessage(message: string): void {
 function renderAccountIdentity(): void {
   const authenticated = authStatus === "authenticated" || authStatus === "forbidden";
   const email = authenticated ? normalizeActorEmail(currentActorEmail, "") : "";
-  const label = email || (authStatus === "forbidden" ? "No file access" : "Sign in required");
+  const label = email || (authStatus === "forbidden" ? "No file access" : "Sign in");
+  const description = document.querySelector<HTMLElement>("[data-cv-account-description]");
+  const continueButton = document.querySelector<HTMLButtonElement>("[data-cv-auth-close][data-cv-authenticated-only]");
+  if (continueButton) continueButton.textContent = authStatus === "forbidden" ? "Close" : "Use this account";
+  if (description) description.textContent = !authenticated
+    ? "Sign in with ChemVault User to open your private files."
+    : authStatus === "forbidden" ? "This account does not have access to Files."
+    : "File actions are recorded with this account.";
+  const notice = document.querySelector<HTMLElement>("[data-cv-access-notice]");
+  const message = document.querySelector<HTMLElement>("[data-cv-access-message]");
+  if (notice && message) {
+    notice.hidden = canReadCurrentAccess() && !configurationMissing;
+    message.textContent = configurationMissing
+      ? "File service unavailable. Check your connection and reload."
+      : authStatus === "forbidden" ? "This account does not have permission to read files."
+      : "Sign in to view your private files and shared folders.";
+  }
   const initials = email ? initialsForEmail(email) : "CV";
   document.querySelectorAll<HTMLElement>("[data-cv-account-avatar], [data-cv-auth-avatar]").forEach((element) => {
     element.textContent = initials;
@@ -1567,6 +1625,7 @@ function renderHealth(health?: HealthResponse): void {
 
 function renderInsights(): void {
   const container = document.querySelector<HTMLElement>("[data-cv-insights]");
+  if (container) container.hidden = !canReadCurrentAccess();
   if (libraryLoading) {
     renderStorageMeter(0);
     if (container) {
@@ -1600,16 +1659,9 @@ function renderInsights(): void {
 }
 
 function renderStorageMeter(totalBytes: number): void {
-  const quotaBytes = 4 * 1024 ** 4;
-  const rawPercent = (totalBytes / quotaBytes) * 100;
-  const meterPercent = totalBytes > 0 ? Math.max(2, Math.min(100, rawPercent)) : 0;
-  const percentText = totalBytes > 0 && rawPercent < 1 ? "<1%" : `${Math.min(100, Math.round(rawPercent))}%`;
   const caption = document.querySelector<HTMLElement>("[data-cv-storage-caption]");
-  const meter = document.querySelector<HTMLElement>("[data-cv-storage-meter]");
-  const percentLabel = document.querySelector<HTMLElement>("[data-cv-storage-percent]");
-  if (caption) caption.textContent = `${formatBytes(totalBytes)} of 4 TB indexed`;
-  if (meter) meter.style.width = `${meterPercent}%`;
-  if (percentLabel) percentLabel.textContent = percentText;
+  // This is the visible index size. The library API does not expose the user's quota.
+  if (caption) caption.textContent = canReadCurrentAccess() ? `${formatBytes(totalBytes)} indexed` : "Unavailable";
 }
 
 function insightCard(label: string, value: string, detail: string, warning = false): string {
@@ -1780,6 +1832,7 @@ function updateWorkspaceView(): void {
   workspace?.setAttribute("data-cv-workspace-active", workspaceView);
   document.querySelectorAll<HTMLElement>("[data-cv-workspace-view-button]").forEach((button) => {
     const isActive = button.dataset.cvWorkspaceViewButton === workspaceView;
+    button.tabIndex = isActive ? 0 : -1;
     button.classList.toggle("is-active", isActive);
     button.setAttribute("aria-selected", isActive ? "true" : "false");
   });
@@ -1791,6 +1844,10 @@ function updateWorkspaceView(): void {
 }
 
 function renderSidebar(): void {
+  const heading = document.querySelector<HTMLElement>("[data-cv-workspace-title]");
+  if (heading) heading.textContent = document.querySelector<HTMLElement>(
+    `[data-cv-sidebar] [data-cv-nav="${sidebarView}"] span`
+  )?.textContent || "Files";
   const folderTree = document.querySelector<HTMLElement>("[data-cv-folder-tree]");
   const tagsContainer = document.querySelector<HTMLElement>("[data-cv-tags]");
   const liveFiles = library.files.filter((entry) => entry.status !== "deleted");
@@ -1825,9 +1882,11 @@ function updateSidebarNavigation(liveFiles: FileRecord[]): void {
   document.querySelectorAll<HTMLElement>("[data-cv-nav-count]").forEach((element) => {
     const nav = sidebarNavFromValue(element.dataset.cvNavCount);
     if (!nav) return;
+    element.hidden = !canReadCurrentAccess() || configurationMissing;
     element.textContent = String(counts[nav]);
   });
   document.querySelectorAll<HTMLElement>("[data-cv-all-files-count]").forEach((element) => {
+    element.hidden = !canReadCurrentAccess() || configurationMissing;
     element.textContent = String(counts["all-files"]);
   });
 }
@@ -2000,7 +2059,10 @@ function renderFiles(): void {
     selectedFileId = selectedFileIds.values().next().value ?? visibleFiles[0]?.id ?? null;
   }
 
-  if (filesTitle) filesTitle.textContent = sidebarView === "trash" ? `Recycle Bin (${allListItems.length})` : libraryLoading ? "Files" : `Items (${allListItems.length})`;
+  const canShowCounts = canReadCurrentAccess() && !configurationMissing && !libraryLoading;
+  const sectionLabel = sidebarView === "trash" ? "Recycle Bin" : "Items";
+  if (filesTitle) filesTitle.textContent = canShowCounts ? `${sectionLabel} (${allListItems.length})` : sectionLabel;
+  if (pageSummary) pageSummary.hidden = !canShowCounts && !libraryLoading;
   if (selectionSummary) selectionSummary.textContent = selectedFileIds.size ? `${selectedFileIds.size} selected` : "No files checked";
   if (pageSummary)
     pageSummary.textContent = libraryLoading
@@ -2018,6 +2080,7 @@ function renderFiles(): void {
   if (bulkSummary) bulkSummary.textContent = selectedFileIds.size === 1 ? "1 file selected" : `${selectedFileIds.size} files selected`;
   if (selectAll) {
     const visibleFileIds = visibleFileItems.map((entry) => entry.id);
+    selectAll.disabled = visibleFileIds.length === 0;
     selectAll.checked = visibleFileIds.length > 0 && visibleFileIds.every((entryId) => selectedFileIds.has(entryId));
     selectAll.indeterminate = selectedFileIds.size > 0 && !selectAll.checked;
   }
@@ -2048,6 +2111,7 @@ function renderFileBrowser(): void {
   if (path) path.innerHTML = renderFileBrowserPath();
   if (summary) {
     const notice = libraryLoading ? null : fileBrowserNotice;
+    summary.hidden = !notice && !libraryLoading && (!canReadCurrentAccess() || configurationMissing);
     summary.textContent = libraryLoading ? "Loading" : notice?.message ?? fileBrowserSummary();
     summary.classList.toggle("file-browser__summary--info", notice?.tone === "info");
     summary.classList.toggle("file-browser__summary--error", notice?.tone === "error");
@@ -2079,7 +2143,7 @@ function renderFileBrowserPath(): string {
   const activeFolder = filters.folderId ? library.folders.find((folderRecord) => folderRecord.id === filters.folderId) ?? null : null;
   const activeProjectId = filters.projectId ?? activeFolder?.projectId ?? null;
   const activeProject = activeProjectId ? library.projects.find((projectRecord) => projectRecord.id === activeProjectId) ?? null : null;
-  const parts = [`<button type="button" data-cv-browser-root>Vault</button>`];
+  const parts = [`<button type="button" data-cv-browser-root>My files</button>`];
 
   if (activeProject) {
     parts.push(
@@ -2340,12 +2404,15 @@ function fileCountLabel(count: number): string {
 }
 
 function emptyFilesLabel(): string {
+  if (configurationMissing) return "The file index could not be loaded.";
+  if (!canReadCurrentAccess()) return authStatus === "forbidden" ? "No file access." : "Your file list will appear here after sign-in.";
   if (sidebarView === "trash") {
     if (trashState.loading) return "Loading deleted items...";
     if (trashState.error) return trashState.error;
     return "Recycle Bin is empty.";
   }
-  return canReadCurrentAccess() ? "No files match the current filters." : "Current role has no file read access.";
+  if (filters.search || filters.tagSlug || filters.quickFilter || typeFilter !== "all") return "No files match your search or filters.";
+  return filters.folderId ? "This folder is empty." : "No files here yet.";
 }
 
 function renderActiveFilters(): string {
@@ -2404,7 +2471,7 @@ function renderFileRow(fileRecord: FileRecord): string {
           ? `<span class="failed-state">${warningIcon()} Failed</span>`
           : `<button class="star-button${isStarred ? " is-active" : ""}" type="button" aria-label="${isStarred ? "Remove from starred" : "Star file"}" data-cv-star-file-id="${escapeAttr(fileRecord.id)}" data-cv-star-value="${isStarred ? "false" : "true"}">${starIcon()}</button>`
       }</td>
-      <td class="icon-cell">${isFailed ? `<button class="link-button" type="button">Retry</button>` : ""}<button class="ghost-icon" type="button" aria-label="Open actions">${moreIcon()}</button></td>
+      <td class="icon-cell"><button class="ghost-icon" type="button" aria-label="Open file actions">${moreIcon()}</button></td>
     </tr>
   `;
 }
@@ -2444,7 +2511,7 @@ function renderInspector(): void {
       icon.textContent = "FILE";
       icon.dataset.ext = "FILE";
     }
-    const statusText = canReadCurrentAccess() ? "Select a file to inspect metadata." : "Current role is set to no-read.";
+    const statusText = canReadCurrentAccess() ? "Select a file to inspect its details." : emptyFilesLabel();
     if (body) body.innerHTML = `<dl class="metadata-list"><div><dt>Status</dt><dd>${escapeHtml(statusText)}</dd></div></dl>`;
     if (downloadButton) downloadButton.disabled = true;
     if (processInLabButton) processInLabButton.disabled = true;
@@ -2484,9 +2551,11 @@ function updateInspectorTabs(): void {
   shell?.setAttribute("data-cv-inspector-mode", inspectorTab);
   inspector?.setAttribute("data-cv-inspector-mode", inspectorTab);
   inspector?.setAttribute("data-cv-inspector-tab-motion", inspectorTabMotion);
+  inspector?.querySelector("[data-cv-inspector-body]")?.setAttribute("aria-labelledby", "inspector-tab-" + inspectorTab);
   updateSidePanels();
   document.querySelectorAll<HTMLElement>("[data-cv-inspector-tab]").forEach((button) => {
     const isActive = button.dataset.cvInspectorTab === inspectorTab;
+    button.tabIndex = isActive ? 0 : -1;
     button.classList.toggle("is-active", isActive);
     button.setAttribute("aria-selected", isActive ? "true" : "false");
   });
@@ -2494,6 +2563,7 @@ function updateInspectorTabs(): void {
 
 function revealInspectorForSelection(): void {
   if (!selectedFileId) return;
+  if (isFloatingSidePanelLayout()) sidebarCollapsed = true;
   inspectorCollapsed = nextInspectorPanelCollapsed(inspectorCollapsed, "select-file");
 }
 
@@ -4056,7 +4126,9 @@ function updateSortButtons(): void {
   document.querySelectorAll<HTMLElement>("[data-cv-sort]").forEach((button) => {
     const isActive = button.dataset.cvSort === fileSort.key;
     button.classList.toggle("is-active", isActive);
-    button.setAttribute("aria-sort", isActive ? fileSort.direction : "none");
+    const column = button.closest("th");
+    if (isActive) column?.setAttribute("aria-sort", fileSort.direction === "asc" ? "ascending" : "descending");
+    else column?.removeAttribute("aria-sort");
     button.dataset.cvSortDirection = isActive ? fileSort.direction : "";
   });
 }
@@ -4174,6 +4246,20 @@ function applyLocalReviewTag(): void {
 const modalCloseTimers = new WeakMap<HTMLElement, number>();
 const modalCloseListeners = new WeakMap<HTMLElement, (event: TransitionEvent) => void>();
 const modalCloseTokens = new WeakMap<HTMLElement, symbol>();
+const modalTriggers = new WeakMap<HTMLElement, HTMLElement>();
+
+function keepFocusWithin(container: HTMLElement, event: KeyboardEvent): void {
+  const elements = [...container.querySelectorAll<HTMLElement>(
+    'button, a[href], input, select, textarea, summary, [tabindex="0"]'
+  )].filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert]") && el.getClientRects().length);
+  if (!elements.length) return;
+  // WebKit can skip links and buttons during native Tab navigation.
+  const current = elements.findIndex(el => el === document.activeElement);
+  const next = current < 0 ? (event.shiftKey ? elements.length - 1 : 0)
+    : (current + (event.shiftKey ? -1 : 1) + elements.length) % elements.length;
+  event.preventDefault();
+  elements[next]?.focus();
+}
 
 function clearModalClose(modal: HTMLElement): void {
   const timer = modalCloseTimers.get(modal);
@@ -4201,13 +4287,15 @@ function openModal(modal: HTMLElement, focusSelector: string): void {
   const current = modalState(modal);
   if (current === "open" || current === "opening") return;
 
+  if (document.activeElement instanceof HTMLElement) modalTriggers.set(modal, document.activeElement);
   modal.dataset.cvModalState = nextModalMotionState(current, "open");
   modal.hidden = false;
   requestAnimationFrame(() => {
     if (modalState(modal) === "opening") {
       modal.dataset.cvModalState = nextModalMotionState("opening", "opened");
     }
-    modal.querySelector<HTMLElement>(focusSelector)?.focus();
+    const initial = modal.querySelector<HTMLElement>(focusSelector);
+    (initial?.getClientRects().length ? initial : modal.querySelector<HTMLElement>("header button"))?.focus();
   });
 }
 
@@ -4224,6 +4312,9 @@ function closeModal(modal: HTMLElement): void {
     clearModalClose(modal);
     modal.hidden = true;
     modal.dataset.cvModalState = nextModalMotionState("closing", "closed");
+    const trigger = modalTriggers.get(modal);
+    if (trigger?.isConnected && !document.querySelector(".auth-modal:not([hidden])")) trigger.focus();
+    modalTriggers.delete(modal);
   };
 
   const delay = closeDelayForMotion(prefersReducedMotion());
@@ -4244,7 +4335,7 @@ function openAuthModal(): void {
   const modal = document.querySelector<HTMLElement>("[data-cv-auth-modal]");
   if (!modal) return;
   renderAccountIdentity();
-  openModal(modal, "[data-cv-auth-email]");
+  openModal(modal, authStatus === "unauthenticated" ? "[data-cv-login-link]" : "[data-cv-auth-email]");
 }
 
 function closeAuthModal(): void {

@@ -37,7 +37,8 @@ describe("collapsible side panel layout", () => {
     expect(stylesSource).toContain("@media (max-width: 1100px)");
     expect(stylesSource).toContain("@keyframes sidepanel-scrim-in");
     expect(stylesSource).toContain(".folder-children");
-    expect(stylesSource).toContain("border-left: 1px solid #dbe5f0");
+    expect(stylesSource).toMatch(/\.folder-children\s*\{[^}]*border-left: 1px solid var\(--line\)/);
+    expect(stylesSource).toContain("--line: var(--cv-line)");
     expect(stylesSource).toContain(".sidebar__section--folders");
     expect(stylesSource).toContain("grid-template-rows: auto minmax(0, 1fr)");
     expect(stylesSource).toContain("overflow-y: auto");
@@ -45,13 +46,15 @@ describe("collapsible side panel layout", () => {
     expect(stylesSource).toContain(".sidebar-action--primary");
     expect(stylesSource).toContain(".files-shell[data-cv-sidebar-collapsed=\"true\"] .sidebar-action");
     expect(stylesSource).toContain(".files-shell[data-cv-sidebar-collapsed=\"true\"] .nav-row span");
-    expect(stylesSource).toContain("font-size: 10.5px");
-    expect(stylesSource).toContain("grid-template-rows: 60px minmax(0, 1fr) 34px");
+    expect(stylesSource).toMatch(/\.nav-row span\s*\{[^}]*font-size: 12px/);
+    expect(stylesSource).toContain("grid-template-rows: auto minmax(0, 1fr) auto");
+    expect(stylesSource).toContain("height: 100dvh");
     expect(stylesSource).toContain(".files-footer");
-    expect(stylesSource).toContain("font-size: 11px");
+    expect(stylesSource).toMatch(/\.files-footer\s*\{[^}]*font-size: 12px/);
     expect(stylesSource).toContain("@media (max-width: 980px)");
-    expect(stylesSource).toContain("top: 127px");
-    expect(stylesSource).toContain("top: 117px");
+    expect(stylesSource).toMatch(/\.files-workbench\s*\{[^}]*position: relative/);
+    expect(stylesSource).toMatch(/@media \(max-width: 1100px\)[\s\S]*?\.sidebar, \.inspector\s*\{[^}]*position: absolute;\s*inset-block: 0/);
+    expect(appShellSource).toMatch(/<main class="files-workbench"[\s\S]*data-cv-sidepanel-scrim[^<]*<\/button>\s*<\/main>/);
     expect(stylesSource).toContain("overscroll-behavior: contain");
   });
 

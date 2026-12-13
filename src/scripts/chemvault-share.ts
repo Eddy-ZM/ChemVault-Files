@@ -30,6 +30,13 @@ async function loadShare(): Promise<void> {
       window.location.assign(errorPayload.loginUrl);
       return;
     }
+    if (response.status === 403) {
+      container.innerHTML = renderShareError(
+        "This account does not have access to the shared file.",
+        "Check which account you used or ask the file owner for access."
+      );
+      return;
+    }
     if (!response.ok || errorPayload) throw new Error(errorPayload?.message || `${response.status} ${response.statusText}`);
     const share = payload as SharePublicResponse;
     setProtectedPreviewMode(isProtectedSharePreview(share));
@@ -127,8 +134,13 @@ function extensionForName(name: string): string {
   return extension.slice(0, 5).toUpperCase();
 }
 
-function renderShareError(message: string): string {
-  return `<div class="preview-empty">${fileIcon()}<strong>Share unavailable</strong><span>${escapeHtml(message)}</span></div>`;
+function renderShareError(message: string, hint = "Check the complete link or ask the file owner for a new one."): string {
+  return `<div class="share-error">
+    <h1>Shared file unavailable</h1>
+    <p>${escapeHtml(message)}</p>
+    <p>${escapeHtml(hint)}</p>
+    <a class="button button--secondary" href="/files/">Open My files</a>
+  </div>`;
 }
 
 function fileIcon(): string {

@@ -11,13 +11,13 @@
     </button>
   </header>
 
-  <nav class="inspector-tabs" aria-label="Inspector tabs" data-cv-inspector-tabs>
-    <button class="inspector-tabs__tab is-active" type="button" aria-selected="true" data-cv-inspector-tab="details">Details</button>
-    <button class="inspector-tabs__tab" type="button" aria-selected="false" data-cv-inspector-tab="preview">Preview</button>
-    <button class="inspector-tabs__tab" type="button" aria-selected="false" data-cv-inspector-tab="activity">Activity</button>
+  <nav role="tablist" class="inspector-tabs" aria-label="Inspector tabs" data-cv-inspector-tabs>
+    <button class="inspector-tabs__tab is-active" type="button" role="tab" id="inspector-tab-details" aria-controls="inspector-content" aria-selected="true" data-cv-inspector-tab="details">Details</button>
+    <button class="inspector-tabs__tab" type="button" role="tab" id="inspector-tab-preview" aria-controls="inspector-content" aria-selected="false" data-cv-inspector-tab="preview">Preview</button>
+    <button class="inspector-tabs__tab" type="button" role="tab" id="inspector-tab-activity" aria-controls="inspector-content" aria-selected="false" data-cv-inspector-tab="activity">Activity</button>
   </nav>
 
-  <div class="inspector__body" data-cv-inspector-body>
+  <div class="inspector__body" role="tabpanel" id="inspector-content" aria-labelledby="inspector-tab-details" tabindex="0" data-cv-inspector-body>
     <dl class="metadata-list" data-cv-metadata-list>
       <div><dt>Status</dt><dd>Reading library metadata.</dd></div>
     </dl>
