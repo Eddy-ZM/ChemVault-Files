@@ -20,11 +20,11 @@
   "devDependencies": {
     "@types/node": "^25.9.3",
     "cross-env": "^10.1.0",
-    "electron": "^39.2.6",
-    "electron-builder": "^26.0.12",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^6.0.3",
-    "vite": "^7.2.7",
-    "vitest": "^3.2.6"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
   },
   "build": {
     "appId": "science.chemvault.files",
@@ -61,5 +61,11 @@
     "electron": true,
     "electron-winstaller": true,
     "esbuild": true
+  },
+  "overrides": {
+    "tar": "8.1.8",
+    "@electron/asar": "4.3.4",
+    "glob": "15.0.3",
+    "minimatch@>=7 <11.0.8": "11.0.13"
   }
 }
