@@ -449,6 +449,12 @@ function bindEvents(): void {
   document.querySelector<HTMLButtonElement>("[data-cv-inspector-toggle]")?.addEventListener("click", () => toggleInspector());
   document.querySelector<HTMLButtonElement>("[data-cv-sidepanel-scrim]")?.addEventListener("click", () => closeFloatingSidePanels());
   window.addEventListener("resize", updateSidePanels);
+  const folderPath = document.querySelector<HTMLElement>("[data-cv-file-browser-path]");
+  if (folderPath && typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      if (!folderPath.matches(":focus-within")) folderPath.scrollLeft = folderPath.scrollWidth;
+    }).observe(folderPath);
+  }
   window.addEventListener("popstate", () => {
     initializeRouteState();
     selectedFileId = null;
@@ -2104,7 +2110,20 @@ function renderFiles(): void {
   });
   if (activeFilters) activeFilters.innerHTML = renderActiveFilters();
   if (bulkBar) bulkBar.hidden = selectedFileIds.size === 0;
-  if (bulkSummary) bulkSummary.textContent = selectedFileIds.size === 1 ? "1 file selected" : `${selectedFileIds.size} files selected`;
+  const bulkDelete = bulkBar?.querySelector<HTMLButtonElement>("[data-cv-bulk-delete]");
+  const deleteReason = !canWriteCurrentAccess()
+    ? "Delete requires write access."
+    : selectedFileIds.size && !visibleFiles.some((file) => selectedFileIds.has(file.id) && file.status !== "deleted")
+      ? "Already in the Recycle Bin."
+      : "";
+  if (bulkDelete) {
+    bulkDelete.disabled = !selectedFileIds.size || Boolean(deleteReason);
+    bulkDelete.title = deleteReason;
+  }
+  if (bulkSummary) {
+    const count = selectedFileIds.size === 1 ? "1 file selected" : `${selectedFileIds.size} files selected`;
+    bulkSummary.textContent = deleteReason ? `${count} · ${deleteReason}` : count;
+  }
   if (selectAll) {
     const visibleFileIds = visibleFileItems.map((entry) => entry.id);
     selectAll.disabled = visibleFileIds.length === 0;
@@ -2135,13 +2154,17 @@ function renderFileBrowser(): void {
   const summary = document.querySelector<HTMLElement>("[data-cv-file-browser-summary]");
   const grid = document.querySelector<HTMLElement>("[data-cv-file-browser-grid]");
   updateBrowserHistoryButtons();
-  if (path) path.innerHTML = renderFileBrowserPath();
   if (summary) {
     const notice = libraryLoading ? null : fileBrowserNotice;
     summary.hidden = !notice && !libraryLoading && (!canReadCurrentAccess() || configurationMissing);
     summary.textContent = libraryLoading ? "Loading" : notice?.message ?? fileBrowserSummary();
     summary.classList.toggle("file-browser__summary--info", notice?.tone === "info");
     summary.classList.toggle("file-browser__summary--error", notice?.tone === "error");
+  }
+  if (path) {
+    path.innerHTML = renderFileBrowserPath();
+    // Keep the current folder in view without moving the entire workspace.
+    path.scrollLeft = path.scrollWidth;
   }
   if (!grid) return;
 
@@ -4289,6 +4312,7 @@ function applyLocalReviewTag(): void {
     }),
   };
   renderAll();
+  showToast("The Review tag is temporary. Reloading this page clears it.", "info");
 }
 
 const modalCloseTimers = new WeakMap<HTMLElement, number>();
