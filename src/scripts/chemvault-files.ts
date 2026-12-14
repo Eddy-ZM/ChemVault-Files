@@ -2,6 +2,8 @@ import {
   buildFileBrowserItems,
   buildFolderTree,
   createInitialLibrary,
+  fileContentHold,
+  fileNeedsReview,
   formatBytes,
   formatShareUrl,
   getFolderDeletionScope,
@@ -1022,8 +1024,9 @@ function bindEvents(): void {
   });
 
   document.querySelector<HTMLButtonElement>("[data-cv-download-button]")?.addEventListener("click", () => {
-    if (!selectedFileId) return;
-    window.location.href = `/api/files/${encodeURIComponent(selectedFileId)}/download`;
+    const file = library.files.find((item) => item.id === selectedFileId);
+    if (!file || fileContentHold(file) || !canReadCurrentAccess()) return;
+    window.location.href = `/api/files/${encodeURIComponent(file.id)}/download`;
   });
 
   document.querySelector<HTMLButtonElement>("[data-cv-process-in-lab-button]")?.addEventListener("click", () => {
@@ -1039,7 +1042,7 @@ function bindEvents(): void {
 function openSelectedFileInLab(): void {
   if (!selectedFileId) return;
   const selectedFile = library.files.find((entry) => entry.id === selectedFileId);
-  if (!selectedFile) return;
+  if (!selectedFile || fileContentHold(selectedFile) || !canReadCurrentAccess()) return;
 
   const labUrl = new URL(
     import.meta.env.PUBLIC_CHEMVAULT_LAB_URL || "https://lab.chemvault.science/analyse",
@@ -1683,7 +1686,7 @@ function renderInsights(): void {
   const largestLabel = summary.largestFile ? summary.largestFile.displayName : "No stored objects";
 
   container.innerHTML = [
-    insightCard("Indexed Storage", formatBytes(summary.totalBytes), `${activeFiles.length} files tracked`),
+    insightCard("Indexed Storage", formatBytes(summary.totalBytes), `${fileCountLabel(activeFiles.length)} tracked`),
     insightCard("Ready Files", String(summary.readyCount), "R2 objects ready"),
     insightCard("Needs Review", String(summary.failedCount), reviewLabel, summary.failedCount > 0),
     insightCard("Largest Object", summary.largestFile ? formatBytes(summary.largestFile.sizeBytes) : "0 B", largestLabel),
@@ -1763,15 +1766,15 @@ function flowLane(label: string, value: string, detail: string, progress: number
 }
 
 function flowTimelineItem(fileRecord: FileRecord): string {
-  const isFailed = fileRecord.status === "failed";
+  const hold = fileContentHold(fileRecord);
   return `
-    <li class="flow-event${isFailed ? " flow-event--warning" : ""}">
+    <li class="flow-event${hold ? " flow-event--warning" : ""}">
       <span class="flow-event__dot"></span>
       <div>
         <strong>${escapeHtml(fileRecord.displayName)}</strong>
         <small>${escapeHtml(typeLabel(fileRecord))} · ${formatBytes(fileRecord.sizeBytes)} · ${escapeHtml(formatDate(fileRecord.updatedAt))}</small>
       </div>
-      <span>${isFailed ? "Review" : "Indexed"}</span>
+      <span>${escapeHtml(hold?.label ?? "Indexed")}</span>
     </li>
   `;
 }
@@ -1902,7 +1905,7 @@ function updateSidebarNavigation(liveFiles: FileRecord[]): void {
     trash: trashState.files.length + trashState.folders.length,
     storage: liveFiles.length,
     settings: 0,
-    failed: liveFiles.filter((entry) => entry.status === "failed").length,
+    failed: liveFiles.filter(fileNeedsReview).length,
     large: liveFiles.filter((entry) => entry.sizeBytes >= 1024 ** 3).length,
   };
 
@@ -2110,6 +2113,13 @@ function renderFiles(): void {
   });
   if (activeFilters) activeFilters.innerHTML = renderActiveFilters();
   if (bulkBar) bulkBar.hidden = selectedFileIds.size === 0;
+  const bulkDownload = bulkBar?.querySelector<HTMLButtonElement>("[data-cv-bulk-download]");
+  const unavailable = library.files.some((file) => selectedFileIds.has(file.id) && fileContentHold(file));
+  const downloadReason = unavailable ? "Only ready files can be downloaded." : "";
+  if (bulkDownload) {
+    bulkDownload.disabled = !canReadCurrentAccess() || !selectedFileIds.size || unavailable;
+    bulkDownload.title = downloadReason;
+  }
   const bulkDelete = bulkBar?.querySelector<HTMLButtonElement>("[data-cv-bulk-delete]");
   const deleteReason = !canWriteCurrentAccess()
     ? "Delete requires write access."
@@ -2121,8 +2131,8 @@ function renderFiles(): void {
     bulkDelete.title = deleteReason;
   }
   if (bulkSummary) {
-    const count = selectedFileIds.size === 1 ? "1 file selected" : `${selectedFileIds.size} files selected`;
-    bulkSummary.textContent = deleteReason ? `${count} · ${deleteReason}` : count;
+    const count = `${fileCountLabel(selectedFileIds.size)} selected`;
+    bulkSummary.textContent = [count, downloadReason, deleteReason].filter(Boolean).join(" · ");
   }
   if (selectAll) {
     const visibleFileIds = visibleFileItems.map((entry) => entry.id);
@@ -2228,7 +2238,8 @@ function fileBrowserSummary(): string {
   const items = getCurrentBrowserItems();
   const folders = items.filter((item) => item.kind === "project" || item.kind === "folder").length;
   const files = items.filter((item) => item.kind === "file").length;
-  return `${folders} folders · ${files} files`;
+  const folderLabel = folders === 1 ? "1 folder" : `${folders} folders`;
+  return `${folderLabel} · ${fileCountLabel(files)}`;
 }
 
 function renderFileBrowserItem(item: FileBrowserItem): string {
@@ -2257,6 +2268,7 @@ function renderFileBrowserItem(item: FileBrowserItem): string {
   }
 
   const ext = extensionForFile(item.file);
+  const hold = fileContentHold(item.file);
   const isSelected = selectedFileId === item.id;
   return `
     <button class="file-os-item file-os-item--file${isSelected ? " is-selected" : ""}" type="button" data-cv-file-os-item data-cv-browser-file-id="${escapeAttr(item.id)}" aria-selected="${isSelected ? "true" : "false"}">
@@ -2264,7 +2276,7 @@ function renderFileBrowserItem(item: FileBrowserItem): string {
         <span class="file-type-icon" data-ext="${escapeAttr(ext)}">${escapeHtml(ext)}</span>
       </span>
       <span class="file-os-item__name">${escapeHtml(item.name)}</span>
-      <span class="file-os-item__meta">${escapeHtml(typeLabel(item.file))} · ${formatBytes(item.file.sizeBytes)}</span>
+      <span class="file-os-item__meta">${escapeHtml(hold?.label ?? typeLabel(item.file))} · ${formatBytes(item.file.sizeBytes)}</span>
     </button>
   `;
 }
@@ -2500,6 +2512,7 @@ function renderFileRow(fileRecord: FileRecord): string {
   const ext = extensionForFile(fileRecord);
   const isSelected = selectedFileIds.has(fileRecord.id);
   const isFailed = fileRecord.status === "failed";
+  const hold = fileContentHold(fileRecord);
   const isStarred = fileRecord.isStarred === true;
   return `
     <tr class="${isSelected ? "is-selected" : ""}${isFailed ? " is-failed" : ""}" data-cv-file-row data-cv-list-kind="file" data-cv-file-id="${escapeAttr(fileRecord.id)}" tabindex="0" aria-selected="${isSelected ? "true" : "false"}">
@@ -2509,7 +2522,10 @@ function renderFileRow(fileRecord: FileRecord): string {
       <td>
         <span class="file-name">
           <span class="file-type-icon" data-ext="${escapeAttr(ext)}">${escapeHtml(ext)}</span>
-          <span>${escapeHtml(fileRecord.displayName)}</span>
+          <span class="file-name-text">
+            <span>${escapeHtml(fileRecord.displayName)}</span>
+            ${hold ? `<small class="file-list-meta">${escapeHtml(hold.label)}</small>` : ""}
+          </span>
         </span>
       </td>
       <td><span class="chip-list">${fileRecord.tags.map((entry) => `<span class="mini-chip">${escapeHtml(entry.name)}</span>`).join("")}</span></td>
@@ -2579,12 +2595,13 @@ function renderInspector(): void {
     icon.textContent = ext;
     icon.dataset.ext = ext;
   }
-  if (downloadButton) downloadButton.disabled = !canReadCurrentAccess();
-  if (processInLabButton) processInLabButton.disabled = !canReadCurrentAccess();
-  if (shareFocusButton) shareFocusButton.disabled = !canWriteCurrentAccess();
+  const held = Boolean(fileContentHold(selectedFile));
+  if (downloadButton) downloadButton.disabled = !canReadCurrentAccess() || held;
+  if (processInLabButton) processInLabButton.disabled = !canReadCurrentAccess() || held;
+  if (shareFocusButton) shareFocusButton.disabled = !canWriteCurrentAccess() || held;
   if (deleteButton) deleteButton.disabled = !canWriteCurrentAccess();
   fileActionButtons.forEach((button) => {
-    button.disabled = !canWriteCurrentAccess();
+    button.disabled = !canWriteCurrentAccess() || (button.dataset.cvFileActionButton === "copy" && held);
   });
   if (body) body.innerHTML = renderInspectorBody(selectedFile);
   if (inspectorTab === "activity" && !activityByFileId.has(selectedFile.id)) {
@@ -2631,7 +2648,9 @@ function renderInspectorBody(fileRecord: FileRecord): string {
 }
 
 function renderDetailsPanel(fileRecord: FileRecord): string {
-  return `<dl class="metadata-list" data-cv-metadata-list>${renderMetadata(fileRecord)}</dl>`;
+  const hold = fileContentHold(fileRecord);
+  const reason = hold ? metadataRow(hold.label, hold.message, false) : "";
+  return `<dl class="metadata-list" data-cv-metadata-list>${reason}${renderMetadata(fileRecord)}</dl>`;
 }
 
 function renderMetadata(fileRecord: FileRecord): string {
@@ -2697,13 +2716,11 @@ function metadataRow(label: string, value: string, location: boolean): string {
 }
 
 function renderPreviewPanel(fileRecord: FileRecord): string {
-  const kind = previewKindForFile(fileRecord);
-  if (fileRecord.status !== "ready") {
-    if (!previewMode && (fileRecord.status === "pending" || fileRecord.status === "uploading") && kind !== "unsupported") {
-      return renderRecoveringPreview(fileRecord, kind);
-    }
-    return `<div class="preview-empty">${warningIcon()}<strong>Preview unavailable</strong><span>${escapeHtml(fileRecord.status)} file</span></div>`;
+  const hold = fileContentHold(fileRecord);
+  if (hold) {
+    return `<div class="preview-empty">${warningIcon()}<strong>${escapeHtml(hold.label)}</strong><span>${escapeHtml(hold.message)}</span></div>`;
   }
+  const kind = previewKindForFile(fileRecord);
 
   if (kind === "unsupported") {
     return `
@@ -2729,25 +2746,6 @@ function renderPreviewPanel(fileRecord: FileRecord): string {
 
   return `
     <section class="preview-pane">
-      <iframe class="preview-frame${kind === "csv" || kind === "text" ? " preview-frame--text" : ""}" src="${escapeAttr(previewUrl)}" title="${escapeAttr(fileRecord.displayName)} preview"></iframe>
-    </section>
-  `;
-}
-
-function renderRecoveringPreview(fileRecord: FileRecord, kind: ReturnType<typeof previewKindForFile>): string {
-  const previewUrl = `/api/files/${encodeURIComponent(fileRecord.id)}/preview`;
-  const caption = `${typeLabel(fileRecord)} · ${formatBytes(fileRecord.sizeBytes)} · checking stored object`;
-  if (kind === "image") {
-    return `
-      <figure class="preview-pane preview-pane--recovering">
-        <img class="preview-image" src="${escapeAttr(previewUrl)}" alt="${escapeAttr(fileRecord.displayName)}" />
-        <figcaption>${escapeHtml(caption)}</figcaption>
-      </figure>
-    `;
-  }
-
-  return `
-    <section class="preview-pane preview-pane--recovering">
       <iframe class="preview-frame${kind === "csv" || kind === "text" ? " preview-frame--text" : ""}" src="${escapeAttr(previewUrl)}" title="${escapeAttr(fileRecord.displayName)} preview"></iframe>
     </section>
   `;
@@ -2798,6 +2796,10 @@ function renderSeedPreview(fileRecord: FileRecord, kind: ReturnType<typeof previ
 function renderSharePanel(fileRecord: FileRecord): string {
   const state = getShareState(fileRecord.id);
   const shares = state.shares ?? [];
+  if (fileContentHold(fileRecord)) {
+    // Existing links must remain manageable, even when creation is unavailable.
+    return shares.length ? `<section class="share-panel" aria-label="Existing links">${renderManagedShares(fileRecord.id, state)}</section>` : "";
+  }
   const canWrite = canWriteCurrentAccess();
   const customExpiryValue = defaultShareCustomExpiryValue();
   const customExpiryMin = minShareCustomExpiryValue();
@@ -3754,7 +3756,8 @@ function datetimeLocalValue(date: Date): string {
 async function createShareForSelected(form: HTMLFormElement): Promise<void> {
   const fileId = selectedFileId;
   if (!fileId) return;
-  if (!canWriteCurrentAccess()) return;
+  const file = library.files.find((item) => item.id === fileId);
+  if (!file || fileContentHold(file) || !canWriteCurrentAccess()) return;
   const formData = new FormData(form);
   const allowDownload = formData.get("allowDownload") === "on";
   const isPublic = formData.get("isPublic") === "on";
@@ -4237,7 +4240,7 @@ function quickFilterLabel(filter: FileQuickFilter): string {
 
 async function downloadSelectionManifest(): Promise<void> {
   const selectedFiles = library.files.filter((entry) => selectedFileIds.has(entry.id));
-  if (selectedFiles.length === 0) return;
+  if (!canReadCurrentAccess() || !selectedFiles.length || selectedFiles.some(fileContentHold)) return;
   if (selectedFiles.length === 1) {
     window.location.href = `/api/files/${encodeURIComponent(selectedFiles[0].id)}/download`;
     return;
@@ -4497,7 +4500,7 @@ function openFileActionModal(mode: FileActionMode): void {
   }
   const fileRecord = library.files.find((entry) => entry.id === selectedFileId);
   const modal = document.querySelector<HTMLElement>("[data-cv-file-action-modal]");
-  if (!fileRecord || !modal) return;
+  if (!fileRecord || !modal || (mode === "copy" && fileContentHold(fileRecord))) return;
 
   fileActionMode = mode;
   fileActionTargetId = fileRecord.id;
@@ -4550,6 +4553,13 @@ async function submitFileAction(): Promise<void> {
   if (!modal || !fileRecord) return;
 
   const status = modal.querySelector<HTMLElement>("[data-cv-file-action-status]");
+  if (fileActionMode === "copy") {
+    const hold = fileContentHold(fileRecord);
+    if (hold) {
+      setFileActionStatus(status, hold.message, true);
+      return;
+    }
+  }
   const submit = modal.querySelector<HTMLButtonElement>("[data-cv-file-action-submit]");
   const name = modal.querySelector<HTMLInputElement>("[data-cv-file-action-name]")?.value.trim() ?? "";
   const folderId = (modal.querySelector("[data-cv-file-action-folder]") as HTMLSelectElement | null)?.value.trim() || null;

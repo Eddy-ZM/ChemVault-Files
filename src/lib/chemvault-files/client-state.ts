@@ -398,7 +398,7 @@ export function filterFiles(files: FileRecord[], filters: FileFilters): FileReco
     if (filters.projectId && file.projectId !== filters.projectId) return false;
     if (filters.folderId && file.folderId !== filters.folderId) return false;
     if (filters.tagSlug && !file.tags.some((tag) => tag.slug === filters.tagSlug)) return false;
-    if (filters.quickFilter === "ready" && file.status !== "ready") return false;
+    if (filters.quickFilter === "ready" && fileContentHold(file)) return false;
     if (filters.quickFilter === "failed" && !fileNeedsReview(file)) return false;
     if (filters.quickFilter === "large" && file.sizeBytes < 1024 ** 3) return false;
     if (filters.quickFilter === "shared" && !isSharedFile(file)) return false;
@@ -416,6 +416,23 @@ export function filterFiles(files: FileRecord[], filters: FileFilters): FileReco
       .toLowerCase();
     return searchable.includes(search);
   });
+}
+
+// A completed upload can be present in storage while content access is still on hold.
+export function fileContentHold(file: FileRecord): { label: string; message: string } | null {
+  if (file.status === "failed") return { label: "Upload failed", message: "Upload the file again to use its contents." };
+  if (file.status === "deleted") return { label: "Deleted", message: "Restore the file to use its contents." };
+  if (file.status !== "ready") return { label: "Uploading", message: "Wait for the upload and review to finish." };
+  switch (file.scanStatus) {
+    case "pending":
+      return { label: "Under review", message: "Refresh to check when preview, download and sharing are available." };
+    case "error":
+      return { label: "Review incomplete", message: "This file cannot be opened yet. Refresh to check again." };
+    case "rejected":
+      return { label: "Review rejected", message: "This file did not pass review. Preview, download and sharing are unavailable." };
+    default:
+      return null;
+  }
 }
 
 export function fileNeedsReview(file: FileRecord): boolean {
@@ -441,7 +458,7 @@ export function summarizeFiles(files: FileRecord[]): FileSummary {
     (summary, file) => {
       summary.totalBytes += file.sizeBytes;
       const needsReview = fileNeedsReview(file);
-      if (file.status === "ready" && !needsReview) summary.readyCount += 1;
+      if (!fileContentHold(file)) summary.readyCount += 1;
       if (needsReview) summary.failedCount += 1;
       if (file.status === "uploading" || file.status === "pending") summary.uploadingCount += 1;
       if (file.sizeBytes >= 1024 ** 3) summary.largeFileCount += 1;

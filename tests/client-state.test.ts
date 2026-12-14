@@ -3,6 +3,7 @@ import {
   buildFileBrowserItems,
   buildFolderTree,
   filterFiles,
+  fileContentHold,
   formatBytes,
   getFolderDeletionScope,
   markFilesDeleted,
@@ -100,6 +101,26 @@ describe("client state", () => {
       reviewFile,
     ]);
     expect(filterFiles([file, failedFile, csvFile], { search: "", tagSlug: null, projectId: null, folderId: null, quickFilter: "large" })).toEqual([failedFile]);
+  });
+
+  it("distinguishes a stored file from a file cleared for use", () => {
+    const ready = { ...file, scanStatus: "clean" as const };
+    const held = [reviewFile, { ...reviewFile, scanStatus: "error" as const }, { ...reviewFile, scanStatus: "rejected" as const }];
+    const items = [ready, ...held, failedFile];
+    const filters = { search: "", tagSlug: null, projectId: null, folderId: null };
+    expect(filterFiles(items, { ...filters, quickFilter: "ready" })).toEqual([ready]);
+    expect(filterFiles(items, { ...filters, quickFilter: "failed" })).toEqual([...held, failedFile]);
+    expect(summarizeFiles(items)).toMatchObject({ readyCount: 1, failedCount: 4 });
+    expect(fileContentHold(ready)).toBeNull();
+    expect(fileContentHold(file)).toBeNull(); // Older fixture without an explicit scan field.
+    expect(held.map(item => fileContentHold(item)?.label)).toEqual(["Under review", "Review incomplete", "Review rejected"]);
+  });
+
+  it("does not offer content actions before upload or after deletion", () => {
+    for (const status of ["pending", "uploading", "failed", "deleted"] as const) {
+      expect(fileContentHold({ ...file, status, scanStatus: "clean" })?.message).toBeTruthy();
+    }
+    expect(fileContentHold({ ...reviewFile, status: "failed" })?.label).toBe("Upload failed");
   });
 
   it("filters shared files by link and visibility state", () => {

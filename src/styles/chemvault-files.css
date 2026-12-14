@@ -2768,6 +2768,14 @@ input, select {
   max-width: 100%;
 }
 
+.file-name-text > span,
+.file-name-text > small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .file-name span:last-child {
   display: inline-block;
   overflow: hidden;
