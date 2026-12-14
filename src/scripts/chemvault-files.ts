@@ -458,8 +458,16 @@ function bindEvents(): void {
     renderAll();
   });
 
+  const searchInput = document.querySelector<HTMLInputElement>("[data-cv-search-input]");
+  const shortcut = document.querySelector<HTMLElement>("[data-cv-search-shortcut]");
+  const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform;
+  const apple = /Mac|iPhone|iPad|iPod/i.test(platform);
+  if (shortcut) shortcut.textContent = apple ? "Cmd K" : "Ctrl K";
+  searchInput?.setAttribute("aria-keyshortcuts", apple ? "Meta+K Meta+/" : "Control+K Control+/");
+  let searchOrigin: HTMLElement | null = null;
+  searchInput?.addEventListener("blur", () => { searchOrigin = null; });
   document.querySelector<HTMLFormElement>("[data-cv-search-form]")?.addEventListener("submit", (event) => event.preventDefault());
-  document.querySelector<HTMLInputElement>("[data-cv-search-input]")?.addEventListener("input", (event) => {
+  searchInput?.addEventListener("input", (event) => {
     fileBrowserNotice = null;
     const search = (event.currentTarget as HTMLInputElement).value;
     filters = { ...filters, search };
@@ -539,7 +547,7 @@ function bindEvents(): void {
 
   document.addEventListener("keydown", (event) => {
     const target = event.target as HTMLElement | null;
-    if (event.defaultPrevented || target?.closest("cv-products, cv-tools")) return;
+    if (event.defaultPrevented || isImeEvent(event) || target?.closest("cv-products, cv-tools")) return;
     const modal = document.querySelector<HTMLElement>(".auth-modal:not([hidden])");
     if (modal) {
       if (event.key === "Escape") {
@@ -551,7 +559,8 @@ function bindEvents(): void {
       }
       return;
     }
-    if (isFloatingSidePanelLayout() && (!sidebarCollapsed || !inspectorCollapsed)) {
+    const floatingPanelOpen = isFloatingSidePanelLayout() && (!sidebarCollapsed || !inspectorCollapsed);
+    if (floatingPanelOpen) {
       if (event.key === "Escape") {
         event.preventDefault();
         closeFloatingSidePanels();
@@ -576,9 +585,27 @@ function bindEvents(): void {
       return;
     }
     if (target?.closest("button, a, summary") && !event.ctrlKey && !event.metaKey && event.key !== "Escape") return;
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+    if (searchInput && event.ctrlKey !== event.metaKey && !event.altKey && !event.shiftKey && !event.repeat &&
+        ["k", "/"].includes(event.key.toLowerCase())) {
+      if (floatingPanelOpen || !searchInput.getClientRects().length ||
+          document.querySelector("dialog[open]") || document.querySelector("cv-products")?.shadowRoot?.querySelector("dialog[open]") ||
+          event.composedPath().some((node) => node instanceof HTMLElement && (isTextInputTarget(node) || node.matches("dialog,[aria-modal=true]")))) return;
       event.preventDefault();
-      document.querySelector<HTMLInputElement>("[data-cv-search-input]")?.focus();
+      searchOrigin = target;
+      searchInput.focus();
+      return;
+    }
+    if (searchInput && target === searchInput && event.key === "Escape" &&
+        !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (searchInput.value) {
+        searchInput.value = "";
+        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+      } else if (searchOrigin) {
+        restoreSearchFocus(searchOrigin, searchInput);
+      }
+      return;
     }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a" && !isTextInputTarget(target)) {
       event.preventDefault();
@@ -4117,9 +4144,30 @@ function openSelectedFile(): void {
   renderInspector();
 }
 
+function isImeEvent(event: { isComposing: boolean; keyCode?: number }): boolean {
+  // Some input methods report only the legacy composition code at the start or end of a conversion.
+  return event.isComposing || event.keyCode === 229;
+}
+
 function isTextInputTarget(target: HTMLElement | null): boolean {
   if (!target) return false;
-  return Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
+  return target.isContentEditable || Boolean(target.closest("input, textarea, select, [role=textbox], [role=searchbox], [role=combobox], [role=application]"));
+}
+
+function restoreSearchFocus(origin: HTMLElement, input: HTMLInputElement): void {
+  if (origin.isConnected && origin !== document.body) origin.focus();
+  if (document.activeElement !== input) return;
+
+  // Filtering rebuilds the list and grid. Return to the same visible item, never its old row number.
+  const row = origin.closest("[data-cv-file-row], [data-cv-browser-file-id], [data-cv-browser-folder-id], [data-cv-browser-project-id]");
+  const key = ["data-cv-file-id", "data-cv-browser-file-id", "data-cv-browser-folder-id", "data-cv-browser-project-id"]
+    .find((attribute) => row?.hasAttribute(attribute));
+  const id = key && row?.getAttribute(key);
+  if (id) {
+    const items = document.querySelectorAll<HTMLElement>(`[${key}="${CSS.escape(id)}"]`);
+    [...items].find((item) => item.getClientRects().length && item.tabIndex >= 0)?.focus();
+  }
+  if (document.activeElement === input) document.getElementById("files-workspace")?.focus();
 }
 
 function updateSortButtons(): void {

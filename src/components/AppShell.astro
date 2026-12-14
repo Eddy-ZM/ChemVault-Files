@@ -43,13 +43,13 @@ import Inspector from "./Inspector.astro";
         </svg>
       </button>
 
-    <form class="files-search" role="search" data-cv-search-form>
+    <form class="files-search" role="search" aria-label="File library" data-cv-search-form>
       <svg class="icon files-search__icon" viewBox="0 0 24 24" aria-hidden="true">
         <path d="m21 21-4.3-4.3m2.3-5.2a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
       </svg>
-      <label class="sr-only" for="files-search-input">Search files, tags, and folders</label>
-      <input id="files-search-input" data-cv-search-input type="search" placeholder="Search files" autocomplete="off" />
-      <kbd aria-hidden="true">Ctrl K</kbd>
+      <label class="sr-only" for="files-search-input">Search files, folders and tags in this library</label>
+      <input id="files-search-input" data-cv-search-input type="search" placeholder="Search files" title="Search files, folders and tags in this library" autocomplete="off" />
+      <kbd aria-hidden="true" data-cv-search-shortcut></kbd>
     </form>
 
     <div class="files-topbar__actions" aria-label="Account and file actions">
