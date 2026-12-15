@@ -16,7 +16,10 @@ describe("authenticated startup", () => {
     expect(stylesSource).toContain("@keyframes auth-gate-folder-scan");
     expect(stylesSource).toContain("@keyframes auth-gate-key-unlock");
     expect(clientSource).toContain('setShellAuthState("checking")');
-    expect(clientSource).toContain('setAuthGateMessage("loading")');
+    expect(clientSource).toContain('setAuthGateMessage("Checking Files access…")');
+    expect(clientSource).toContain('setAuthGateMessage("Opening User Center…")');
+    expect(clientSource).toContain('setAuthGateMessage("Loading your files…")');
+    expect(clientSource).toContain("AbortSignal.timeout(15_000)");
     expect(clientSource).toContain('authAwareApiUrl("/api/health")');
     expect(clientSource).toContain("window.location.replace(currentLoginUrl)");
     expect(clientSource).not.toContain("Checking ChemVault User sign-in");

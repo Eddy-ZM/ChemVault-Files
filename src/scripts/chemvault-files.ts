@@ -3,6 +3,7 @@ import {
   buildFolderTree,
   createInitialLibrary,
   fileContentHold,
+  fileAccessNotice,
   fileNeedsReview,
   formatBytes,
   formatShareUrl,
@@ -332,7 +333,7 @@ export function bootChemVaultFiles(): void {
 
   shell.dataset.cvBooted = "true";
   setShellAuthState("checking");
-  setAuthGateMessage("loading");
+  setAuthGateMessage("Checking Files access…");
   initializeRouteState();
   bindEvents();
   updateSidePanels();
@@ -1009,6 +1010,20 @@ function bindEvents(): void {
     void saveRoleSettings(form);
   });
 
+  document.querySelector<HTMLButtonElement>("[data-cv-retry-access]")?.addEventListener("click", async (event) => {
+    const retry = event.currentTarget as HTMLButtonElement;
+    if (!configurationMissing || retry.disabled) return;
+    retry.disabled = true;
+    retry.textContent = "Retrying…";
+    try {
+      if (canReadCurrentAccess()) await reloadLibrary();
+      else await loadRemoteState();
+    } finally {
+      retry.disabled = false;
+      retry.textContent = "Retry";
+      if (!retry.hidden) retry.focus();
+    }
+  });
   document.querySelector<HTMLElement>("[data-cv-account-button]")?.addEventListener("click", openAuthModal);
   document.querySelector<HTMLElement>("[data-cv-role-button]")?.addEventListener("click", openRoleModal);
   document.querySelector<HTMLButtonElement>("[data-cv-logout-button]")?.addEventListener("click", () => {
@@ -1048,8 +1063,8 @@ function openSelectedFileInLab(): void {
     import.meta.env.PUBLIC_CHEMVAULT_LAB_URL || "https://lab.chemvault.science/analyse",
   );
   labUrl.searchParams.set("source", "files");
+  // Lab obtains the display name from the authorized download response.
   labUrl.searchParams.set("filesFileId", selectedFile.id);
-  labUrl.searchParams.set("fileName", selectedFile.displayName);
   window.location.assign(labUrl.toString());
 }
 
@@ -1120,40 +1135,41 @@ function browserLocationsEqual(left: BrowserLocationState, right: BrowserLocatio
 
 async function loadRemoteState(): Promise<void> {
   setShellAuthState("checking");
-  setAuthGateMessage("loading");
+  setAuthGateMessage("Checking Files access…");
 
   if (!shouldUseRemoteApi()) {
     configurationMissing = true;
     authStatus = "unauthenticated";
     currentLoginUrl = userLoginUrl(window.location.href);
     previewMode = true;
-    setAuthGateMessage("loading");
     renderHealth();
   } else {
-  try {
-    const health = await fetchJson<HealthResponse>(authAwareApiUrl("/api/health"));
-    configurationMissing = health.status !== "ready";
-    healthEnvironment = health.environment || "local";
-    authStatus = health.authStatus || (health.actorAccess ? "authenticated" : "unauthenticated");
-    currentLoginUrl = health.loginUrl || userLoginUrl(window.location.href);
-    currentActorEmail = normalizeActorEmail(health.actorEmail, "");
-    currentActorAccess = normalizeActorAccess(health.actorAccess, currentActorEmail);
-    renderAccountIdentity();
-    renderHealth(health);
-    if (authStatus === "unauthenticated" && healthEnvironment === "production" && currentLoginUrl) {
-      setAuthGateMessage("loading");
-      setShellAuthState("redirecting");
-      window.location.replace(currentLoginUrl);
-      return;
+    try {
+      const health = await fetchJson<HealthResponse>(authAwareApiUrl("/api/health"), { signal: AbortSignal.timeout(15_000) });
+      if (!health || !["ready", "configuration-missing"].includes(health.status)) throw new Error("Files status unavailable");
+      configurationMissing = health.status !== "ready";
+      healthEnvironment = health.environment || "local";
+      authStatus = health.authStatus || (health.actorAccess ? "authenticated" : "unauthenticated");
+      currentLoginUrl = health.loginUrl || userLoginUrl(window.location.href);
+      currentActorEmail = normalizeActorEmail(health.actorEmail, "");
+      currentActorAccess = normalizeActorAccess(health.actorAccess, currentActorEmail);
+      renderAccountIdentity();
+      renderHealth(health);
+      if (authStatus === "unauthenticated" && healthEnvironment === "production" && currentLoginUrl) {
+        setAuthGateMessage("Opening User Center…");
+        setShellAuthState("redirecting");
+        window.location.replace(currentLoginUrl);
+        return;
+      }
+    } catch {
+      configurationMissing = true;
+      authStatus = "unauthenticated";
+      currentActorEmail = "";
+      currentActorAccess = normalizeActorAccess(null, "");
+      currentLoginUrl = userLoginUrl(window.location.href);
+      previewMode = false;
+      renderHealth();
     }
-  } catch {
-    configurationMissing = true;
-    authStatus = "unauthenticated";
-    currentLoginUrl = userLoginUrl(window.location.href);
-    previewMode = true;
-    setAuthGateMessage("loading");
-    renderHealth();
-  }
   }
 
   if (!canReadCurrentAccess()) {
@@ -1167,8 +1183,9 @@ async function loadRemoteState(): Promise<void> {
     return;
   }
 
+  setAuthGateMessage("Loading your files…");
   try {
-    const remoteLibrary = await fetchJson<LibraryResponse>("/api/library");
+    const remoteLibrary = await readLibrary();
     const displayState = resolveLibraryDisplay({
       remoteLibrary,
       seedLibrary,
@@ -1190,6 +1207,14 @@ async function loadRemoteState(): Promise<void> {
   renderAll();
   if (sidebarView === "trash") void loadTrashItems();
   setShellAuthState("ready");
+}
+
+async function readLibrary(): Promise<LibraryResponse> {
+  const response = await fetchJson<LibraryResponse>("/api/library", { signal: AbortSignal.timeout(15_000) });
+  if (![response?.files, response?.projects, response?.folders, response?.tags].every(Array.isArray)) {
+    throw new Error("The file list could not be loaded.");
+  }
+  return response;
 }
 
 function shouldUseRemoteApi(): boolean {
@@ -1376,11 +1401,12 @@ function renderAccountIdentity(): void {
   const notice = document.querySelector<HTMLElement>("[data-cv-access-notice]");
   const message = document.querySelector<HTMLElement>("[data-cv-access-message]");
   if (notice && message) {
-    notice.hidden = canReadCurrentAccess() && !configurationMissing;
-    message.textContent = configurationMissing
-      ? "File service unavailable. Check your connection and reload."
-      : authStatus === "forbidden" ? "This account does not have permission to read files."
-      : "Sign in to view your private files and shared folders.";
+    const state = fileAccessNotice(canReadCurrentAccess(), authStatus, configurationMissing && shouldUseRemoteApi());
+    notice.hidden = state.action === "none";
+    message.textContent = state.message;
+    notice.querySelectorAll<HTMLElement>("[data-cv-login-link]").forEach(el => el.hidden = state.action !== "sign-in");
+    notice.querySelectorAll<HTMLElement>("[data-cv-retry-access]").forEach(el => el.hidden = state.action !== "retry");
+    notice.querySelectorAll<HTMLElement>("[data-cv-access-help]").forEach(el => el.hidden = state.action !== "support");
   }
   const initials = email ? initialsForEmail(email) : "CV";
   document.querySelectorAll<HTMLElement>("[data-cv-account-avatar], [data-cv-auth-avatar]").forEach((element) => {
@@ -3332,7 +3358,7 @@ function readUploadXhrError(request: XMLHttpRequest): string | null {
 
 async function reloadLibrary(): Promise<void> {
   try {
-    const remoteLibrary = await fetchJson<LibraryResponse>("/api/library");
+    const remoteLibrary = await readLibrary();
     const displayState = resolveLibraryDisplay({
       remoteLibrary,
       seedLibrary,
@@ -3811,7 +3837,7 @@ async function createShareForSelected(form: HTMLFormElement): Promise<void> {
     shareByFileId.set(fileId, {
       ...previous,
       loading: false,
-      link: response.shareUrl,
+      link: formatShareUrl(window.location.href, response.share.token, response.share.isPublic),
       message: response.share.allowDownload ? "Link ready with download access." : "Read-only link ready.",
       error: null,
       shares: [response.share, ...(previous.shares ?? [])],
@@ -3997,7 +4023,7 @@ function applyUnavailableLibraryFallback(preserveCurrentLibrary: boolean): void 
     return;
   }
   if (!preserveCurrentLibrary) {
-    library = displayState.library;
+    library = createInitialLibrary(emptyLibrary);
     uploadQueue = [];
   }
 }

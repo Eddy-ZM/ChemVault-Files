@@ -1,4 +1,5 @@
 import { formatBytes } from "../lib/chemvault-files/client-state";
+import { readShareLink, rememberShare } from "../lib/chemvault-files/share-navigation";
 import type { SharePublicResponse } from "../lib/chemvault-files/types";
 
 export function bootChemVaultShare(): void {
@@ -6,15 +7,22 @@ export function bootChemVaultShare(): void {
   if (!root || root.dataset.cvBooted === "true") return;
   root.dataset.cvBooted = "true";
   bindProtectedPreviewGuards();
+  window.addEventListener("hashchange", () => void loadShare());
   void loadShare();
 }
+
+let shareRequest = 0;
 
 async function loadShare(): Promise<void> {
   const container = document.querySelector<HTMLElement>("[data-cv-share-view]");
   if (!container) return;
-  const token = new URL(window.location.href).searchParams.get("token") || "";
+  const request = ++shareRequest;
+  const url = new URL(window.location.href);
+  const tab = () => window.sessionStorage;
+  const { token, resumed } = readShareLink(url, tab);
+  setProtectedPreviewMode(false);
   if (!token) {
-    container.innerHTML = renderShareError("Share token is missing.");
+    container.innerHTML = renderShareError("Reopen the original share link to continue.");
     return;
   }
   if (token.startsWith("preview_")) {
@@ -22,35 +30,57 @@ async function loadShare(): Promise<void> {
     return;
   }
 
+  const returnTo = url.origin + url.pathname;
+  const api = new URL(`/api/shares/${encodeURIComponent(token)}`, url.origin);
+  api.searchParams.set("returnTo", returnTo);
+  container.innerHTML = '<p role="status">Checking share access…</p>';
   try {
-    const response = await fetch(authAwareShareApiUrl(token));
-    const payload = (await response.json()) as SharePublicResponse | { error?: { message?: string; loginUrl?: string } };
-    const errorPayload = "error" in payload ? payload.error : null;
-    if (response.status === 401 && errorPayload?.loginUrl) {
-      window.location.assign(errorPayload.loginUrl);
-      return;
-    }
-    if (response.status === 403) {
+    // Also upgrade old query links and restore the address after a one-time handoff.
+    history.replaceState(history.state, "", `${returnTo}#token=${encodeURIComponent(token)}`);
+    const response = await fetch(api, { referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) });
+    if (request !== shareRequest) return;
+    if (response.status === 401) {
+      const payload = (await response.json()) as { error?: { loginUrl?: string } };
+      if (request !== shareRequest) return;
+      if (!payload?.error?.loginUrl) throw new Error();
+      const login = new URL(payload.error.loginUrl);
+      const local = ["localhost", "127.0.0.1"].includes(login.hostname) && login.protocol === "http:";
+      if ((!local && login.protocol !== "https:") || login.username || login.password) throw new Error();
+      login.search = "";
+      login.hash = "";
+      if (!resumed && rememberShare(tab, url.pathname, token)) {
+        login.searchParams.set("returnTo", returnTo);
+        const link = document.createElement("a");
+        link.referrerPolicy = "no-referrer";
+        link.href = login.href;
+        link.click();
+        return;
+      }
+      container.innerHTML = renderShareError(
+        "Sign in to open this private file.",
+        "Use a new tab to sign in. Then return here and retry or reopen the original share link.",
+        true, login.href
+      );
+    } else if (response.status === 403) {
       container.innerHTML = renderShareError(
         "This account does not have access to the shared file.",
         "Check which account you used or ask the file owner for access."
       );
-      return;
+    } else if (response.status === 404 || response.status === 410) {
+      container.innerHTML = renderShareError("This share link is unavailable or has expired.");
+    } else {
+      if (!response.ok) throw new Error();
+      const share = (await response.json()) as SharePublicResponse;
+      if (request !== shareRequest) return;
+      setProtectedPreviewMode(isProtectedSharePreview(share));
+      container.innerHTML = renderShare(share);
     }
-    if (!response.ok || errorPayload) throw new Error(errorPayload?.message || `${response.status} ${response.statusText}`);
-    const share = payload as SharePublicResponse;
-    setProtectedPreviewMode(isProtectedSharePreview(share));
-    container.innerHTML = renderShare(share);
-  } catch (error) {
+  } catch {
+    if (request !== shareRequest) return;
     setProtectedPreviewMode(false);
-    container.innerHTML = renderShareError(error instanceof Error ? error.message : "Share link failed.");
+    container.innerHTML = renderShareError("Could not open this file.", "Check your connection and try again.", true);
   }
-}
-
-function authAwareShareApiUrl(token: string): string {
-  const url = new URL(`/api/shares/${encodeURIComponent(token)}`, window.location.origin);
-  url.searchParams.set("returnTo", window.location.href);
-  return `${url.pathname}${url.search}`;
+  container.querySelector("[data-cv-share-retry]")?.addEventListener("click", () => void loadShare());
 }
 
 function renderShare(share: SharePublicResponse): string {
@@ -134,11 +164,18 @@ function extensionForName(name: string): string {
   return extension.slice(0, 5).toUpperCase();
 }
 
-function renderShareError(message: string, hint = "Check the complete link or ask the file owner for a new one."): string {
-  return `<div class="share-error">
+function renderShareError(
+  message: string,
+  hint = "Check the complete link or ask the file owner for a new one.",
+  retry = false,
+  signIn = ""
+): string {
+  return `<div class="share-error" role="alert">
     <h1>Shared file unavailable</h1>
     <p>${escapeHtml(message)}</p>
     <p>${escapeHtml(hint)}</p>
+    ${signIn ? `<a class="button button--primary" href="${escapeAttr(signIn)}" rel="noopener noreferrer" target="_blank">Sign in (new tab)</a>` : ""}
+    ${retry ? '<button type="button" class="button button--secondary" data-cv-share-retry>Retry</button>' : ""}
     <a class="button button--secondary" href="/files/">Open My files</a>
   </div>`;
 }

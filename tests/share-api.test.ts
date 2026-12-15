@@ -159,7 +159,7 @@ describe("share API", () => {
     await expect(response.json()).resolves.toMatchObject({
       error: {
         code: "AUTH_REQUIRED",
-        loginUrl: "https://user.chemvault.science/login?returnTo=https%3A%2F%2Ffiles.chemvault.science%2Fshare%3Ftoken%3Dsh_active",
+        loginUrl: "https://user.chemvault.science/login?returnTo=https%3A%2F%2Ffiles.chemvault.science%2Fshare",
       },
     });
   });

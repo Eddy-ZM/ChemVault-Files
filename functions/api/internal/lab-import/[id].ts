@@ -49,13 +49,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     const object = await env.FILES_BUCKET.get(file.r2Key);
     if (!object?.body) return Response.json({ error: "Stored object was not found." }, { status: 404 });
 
-    return new Response(object.body, {
-      headers: {
-        ...buildDownloadHeaders(file),
-        "Cache-Control": "private, no-store",
-        "X-Content-Type-Options": "nosniff",
-      },
-    });
+    // Headers do not expose their fields through object spread. Lab needs the
+    // original type and encoded display name from this authorized response.
+    const headers = buildDownloadHeaders(file);
+    headers.set("Cache-Control", "private, no-store");
+    headers.set("X-Content-Type-Options", "nosniff");
+    return new Response(object.body, { headers });
   } catch (error) {
     return routeError(error);
   }

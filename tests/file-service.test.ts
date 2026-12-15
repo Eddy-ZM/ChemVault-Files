@@ -53,6 +53,19 @@ describe("file service", () => {
     expect(headers.get("content-disposition")).toContain('filename="Compound 14 1H.jdx"');
   });
 
+  it.each([buildDownloadHeaders, buildInlinePreviewHeaders])(
+    "transports a Unicode name in the authorized response with an ASCII fallback",
+    makeHeaders => {
+      const name = "环己烷 ¹H ('A'); 50%.jdx";
+      const headers = makeHeaders({ displayName: name, mimeType: "chemical/x-jcamp-dx", sizeBytes: 82 });
+      const value = headers.get("content-disposition")!;
+      expect(value).toMatch(/filename="[\x20-\x7e]+\.jdx"; filename\*=UTF-8''/);
+      const encoded = value.match(/filename\*=UTF-8''([^;]+)/i)?.[1] || "";
+      expect(encoded).not.toMatch(/[ '();]/);
+      expect(decodeURIComponent(encoded)).toBe(name);
+    },
+  );
+
   it("builds safe inline preview headers", () => {
     const headers = buildInlinePreviewHeaders({
       displayName: "Compound 14 report.pdf",

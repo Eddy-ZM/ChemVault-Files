@@ -176,7 +176,27 @@ export function previewKindForFile(file: Pick<FileRecord, "displayName" | "mimeT
 export function formatShareUrl(currentUrl: string, token: string, isPublic = false): string {
   const url = new URL(currentUrl);
   const page = isPublic ? "/share-public" : "/share";
-  return `${url.origin}${page}?token=${encodeURIComponent(token)}`;
+  return `${url.origin}${page}/#token=${encodeURIComponent(token)}`;
+}
+
+export function fileAccessNotice(
+  canRead: boolean,
+  status: "authenticated" | "unauthenticated" | "forbidden" | undefined,
+  unavailable: boolean,
+) {
+  if (unavailable) {
+    return {
+      action: "retry",
+      message: canRead
+        ? "The file list could not be refreshed. Check your connection and retry."
+        : "We couldn’t check your access. Check your connection and retry.",
+    };
+  }
+  if (canRead) return { action: "none", message: "" };
+  if (status === "forbidden" || status === "authenticated") {
+    return { action: "support", message: "This account does not have permission to read files. Ask your administrator for access." };
+  }
+  return { action: "sign-in", message: "Sign in to view your private files and shared folders." };
 }
 
 export function userLoginUrl(currentUrl: string, configuredUrl = "https://user.chemvault.science/login"): string {

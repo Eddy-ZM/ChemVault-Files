@@ -4,6 +4,7 @@ import {
   buildFolderTree,
   filterFiles,
   fileContentHold,
+  fileAccessNotice,
   formatBytes,
   getFolderDeletionScope,
   markFilesDeleted,
@@ -330,10 +331,18 @@ describe("client state", () => {
     expect(previewKindForFile(failedFile)).toBe("unsupported");
   });
 
-  it("formats copied share links against the current origin", () => {
-    expect(formatShareUrl("https://files.chemvault.science/library", "sh_abc123")).toBe("https://files.chemvault.science/share?token=sh_abc123");
+  it("distinguishes sign-in, denied access and a failed connection", () => {
+    expect(fileAccessNotice(false, "unauthenticated", false).action).toBe("sign-in");
+    expect(fileAccessNotice(false, "unauthenticated", true).action).toBe("retry");
+    expect(fileAccessNotice(false, "forbidden", false).action).toBe("support");
+    expect(fileAccessNotice(true, "authenticated", true).action).toBe("retry");
+    expect(fileAccessNotice(true, "authenticated", false).action).toBe("none");
+  });
+
+  it("formats copied share links against the current origin and keeps the key in the browser fragment", () => {
+    expect(formatShareUrl("https://files.chemvault.science/library", "sh_abc123")).toBe("https://files.chemvault.science/share/#token=sh_abc123");
     expect(formatShareUrl("https://files.chemvault.science/library", "sh_abc123", true)).toBe(
-      "https://files.chemvault.science/share-public?token=sh_abc123"
+      "https://files.chemvault.science/share-public/#token=sh_abc123"
     );
   });
 

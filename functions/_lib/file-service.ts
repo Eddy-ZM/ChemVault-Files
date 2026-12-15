@@ -85,11 +85,19 @@ export function createFileInitDraft(input: CreateFileInitDraftInput): FileInitDr
   };
 }
 
+function contentDisposition(mode: "attachment" | "inline", displayName: string): string {
+  // Use ASCII in the header and carry the full display name in its UTF-8 parameter.
+  const safe = sanitizeVisibleName(displayName).replace(/[\u0000-\u001f\u007f\ud800-\udfff]/gu, "_");
+  const fallback = safe.replace(/[^\x20-\x7e]|[%;]/g, "_");
+  const utf8 = encodeURIComponent(safe).replace(/['()*]/g, char => "%" + char.charCodeAt(0).toString(16).toUpperCase());
+  return `${mode}; filename="${fallback}"; filename*=UTF-8''${utf8}`;
+}
+
 export function buildDownloadHeaders(input: { displayName: string; mimeType: string | null; sizeBytes: number }): Headers {
   const headers = new Headers();
   headers.set("content-type", input.mimeType || "application/octet-stream");
   headers.set("content-length", String(input.sizeBytes));
-  headers.set("content-disposition", `attachment; filename="${sanitizeVisibleName(input.displayName)}"`);
+  headers.set("content-disposition", contentDisposition("attachment", input.displayName));
   return headers;
 }
 
@@ -97,7 +105,7 @@ export function buildInlinePreviewHeaders(input: { displayName: string; mimeType
   const headers = new Headers();
   headers.set("content-type", input.mimeType || "application/octet-stream");
   headers.set("content-length", String(input.sizeBytes));
-  headers.set("content-disposition", `inline; filename="${sanitizeVisibleName(input.displayName)}"`);
+  headers.set("content-disposition", contentDisposition("inline", input.displayName));
   headers.set("x-content-type-options", "nosniff");
   return headers;
 }

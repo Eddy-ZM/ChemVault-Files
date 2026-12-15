@@ -57,14 +57,15 @@ function resolveLoginReturnTo(request: Request): string {
   const explicitReturnTo = normalizeReturnToCandidate(requestUrl, requestUrl.searchParams.get("returnTo"));
   if (explicitReturnTo) return explicitReturnTo;
   if (isApiPath(requestUrl.pathname)) return `${requestUrl.origin}/`;
-  return requestUrl.toString();
+  return normalizeReturnToCandidate(requestUrl, requestUrl.href) ?? `${requestUrl.origin}/`;
 }
 
 function normalizeReturnToCandidate(requestUrl: URL, value: string | null): string | null {
   if (!value) return null;
   try {
     const candidate = new URL(value, requestUrl.origin);
-    if (candidate.origin !== requestUrl.origin || isApiPath(candidate.pathname)) return null;
+    if (candidate.origin !== requestUrl.origin || candidate.username || candidate.password || isApiPath(candidate.pathname)) return null;
+    if (/^\/share(?:-public)?\/?$/.test(candidate.pathname)) return candidate.origin + candidate.pathname;
     return candidate.toString();
   } catch {
     return null;
