@@ -28,5 +28,5 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     loginUrl: getUserLoginUrl(request, env),
     actorEmail: actorAccess?.actorEmail ?? null,
     actorAccess,
-  });
+  }, { headers: { "cache-control": "private, no-store" } });
 };

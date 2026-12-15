@@ -31,7 +31,8 @@ async function* walkFiles(dir) {
 
 export async function relativizeBuiltHtml(rootDir = "dist") {
   for await (const file of walkFiles(rootDir)) {
-    if (!file.endsWith(".html")) continue;
+    // Pages serves the root 404 document at arbitrary depths. Keep its asset URLs root-relative.
+    if (!file.endsWith(".html") || file === join(rootDir, "404.html")) continue;
     const prefix = relativePrefixForHtmlFile(file, rootDir);
     const html = await readFile(file, "utf8");
     const nextHtml = relativizeRootAssets(html, prefix);

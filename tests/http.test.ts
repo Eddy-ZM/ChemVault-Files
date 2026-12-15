@@ -42,6 +42,8 @@ describe("HTTP helpers", () => {
       },
     } as unknown as Parameters<typeof healthGet>[0]);
 
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
     await expect(response.json()).resolves.toMatchObject({
       authStatus: "authenticated",
       actorEmail: "scientist@chemvault.science",
@@ -61,6 +63,8 @@ describe("HTTP helpers", () => {
       },
     } as unknown as Parameters<typeof healthGet>[0]);
 
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
     await expect(response.json()).resolves.toMatchObject({
       authStatus: "unauthenticated",
       actorEmail: null,
