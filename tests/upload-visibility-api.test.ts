@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { onRequestPost as initUpload } from "../functions/api/files/init";
+import { onRequestPut as directUpload } from "../functions/api/files/upload";
+import { onRequestPost as multipartUpload } from "../functions/api/files/multipart";
 
 class UploadStatement {
   private args: unknown[] = [];
@@ -12,6 +14,7 @@ class UploadStatement {
   }
 
   async all(): Promise<{ results: Record<string, unknown>[] }> {
+    if (this.sql.includes("FROM files WHERE") && this.state.pending) return { results: [this.state.pending] };
     if (this.sql.includes("FROM file_roles")) {
       return {
         results: [
@@ -26,6 +29,7 @@ class UploadStatement {
 
   async first(): Promise<Record<string, unknown> | null> {
     if (this.sql.includes("FROM projects")) return { slug: "spectra" };
+    if (this.sql.includes("FROM files WHERE") && this.state.pending) return this.state.pending;
     return null;
   }
 
@@ -67,6 +71,7 @@ interface UploadState {
   roleAccess: string[][];
   hasVisibilityColumn?: boolean;
   hasFileRoleAccessTable?: boolean;
+  pending?: Record<string, unknown>;
 }
 
 function role(id: string, name: string, scope: string, domain: string | null, permission: string) {
@@ -119,8 +124,44 @@ describe("upload visibility API", () => {
     } as unknown as Parameters<typeof initUpload>[0]);
 
     expect(response.status).toBe(402);
-    expect(await response.json()).toMatchObject({ error: { code: "STORAGE_QUOTA_EXCEEDED", plan: "free" } });
+    expect(await response.json()).toMatchObject({
+      error: { code: "STORAGE_QUOTA_EXCEEDED", plan: "free", message: expect.stringContaining("smaller file") },
+    });
     expect(state.fileId).toBeNull();
+  });
+
+  it.each(["upload", "multipart"])("offers a recovery step when %s is over quota", async (route) => {
+    const email = "scientist@chemvault.science";
+    const state: UploadState = {
+      fileId: null, fileArgs: [], roleAccess: [],
+      pending: {
+        id: "pending", mime_type: "text/plain", size_bytes: 7, visibility: "private",
+        actor_email: email, display_name: "report.txt", original_name: "report.txt",
+        r2_key: "sample", deleted_at: null, status: "pending",
+      },
+    };
+    const direct = route === "upload";
+    const handler = direct ? directUpload : multipartUpload;
+    const response = await handler({
+      request: new Request(`https://file.chemvault.science/api/files/${route}?fileId=pending&sessionId=sample`, {
+        method: direct ? "PUT" : "POST",
+        headers: {
+          "content-type": direct ? "text/plain" : "application/json",
+          "Cf-Access-Authenticated-User-Email": email,
+        },
+        body: direct ? "example" : JSON.stringify({ action: "create" }),
+      }),
+      env: {
+        FILES_DB: new UploadD1(state), FILES_BUCKET: {},
+        PRIVATE_OWNER_EMAIL: "different-owner@chemvault.science",
+        FILE_STORAGE_FREE_QUOTA_BYTES: "6",
+      },
+    } as unknown as Parameters<typeof handler>[0]);
+    expect(response.status).toBe(402);
+    const { error } = await response.json() as { error: { code: string; message: string } };
+    expect(error.code).toBe("STORAGE_QUOTA_EXCEEDED");
+    expect(error.message).toMatch(/free up space/i);
+    expect(error.message).not.toMatch(/upgrade|pay|subscribe/i);
   });
 
   it("stores uploads as private when visibility is omitted", async () => {

@@ -1687,13 +1687,14 @@ function renderHealth(health?: HealthResponse): void {
 
 function renderInsights(): void {
   const container = document.querySelector<HTMLElement>("[data-cv-insights]");
-  if (container) container.hidden = !canReadCurrentAccess();
-  if (libraryLoading) {
-    renderStorageMeter(0);
+  const available = canReadCurrentAccess() && (!configurationMissing || previewMode);
+  if (container) container.hidden = !available;
+  if (!available || libraryLoading) {
+    renderStorageMeter(null);
     if (container) {
       container.innerHTML = [
-        insightCard("Indexed Storage", "Loading", "Reading D1 index"),
-        insightCard("Ready Files", "Loading", "Checking R2 objects"),
+        insightCard("Visible file size", "Loading", "Reading the file index"),
+        insightCard("Ready Files", "Loading", "Checking files"),
         insightCard("Needs Review", "Loading", "Checking uploads"),
         insightCard("Largest Object", "Loading", "Reading metadata"),
         insightCard("Latest Change", "Loading", "Reading activity"),
@@ -1707,23 +1708,25 @@ function renderInsights(): void {
   renderStorageMeter(summary.totalBytes);
   if (!container) return;
 
-  const reviewLabel = summary.failedCount === 1 ? "item under review" : "items under review";
-  const latestLabel = summary.latestFile ? summary.latestFile.displayName : "No file activity";
-  const largestLabel = summary.largestFile ? summary.largestFile.displayName : "No stored objects";
+  const reviewLabel = summary.failedCount ? "Check Review Flow" : "No issues in this index";
+  const latestLabel = summary.latestFile ? summary.latestFile.displayName : "No visible activity";
+  const largestLabel = summary.largestFile ? summary.largestFile.displayName : "No visible files";
 
   container.innerHTML = [
-    insightCard("Indexed Storage", formatBytes(summary.totalBytes), `${fileCountLabel(activeFiles.length)} tracked`),
-    insightCard("Ready Files", String(summary.readyCount), "R2 objects ready"),
+    insightCard("Visible file size", formatBytes(summary.totalBytes), `${fileCountLabel(activeFiles.length)} indexed`),
+    insightCard("Ready Files", String(summary.readyCount), "Available to open"),
     insightCard("Needs Review", String(summary.failedCount), reviewLabel, summary.failedCount > 0),
     insightCard("Largest Object", summary.largestFile ? formatBytes(summary.largestFile.sizeBytes) : "0 B", largestLabel),
     insightCard("Latest Change", summary.latestFile ? formatDate(summary.latestFile.updatedAt) : "No changes", latestLabel),
   ].join("");
 }
 
-function renderStorageMeter(totalBytes: number): void {
+function renderStorageMeter(totalBytes: number | null): void {
   const caption = document.querySelector<HTMLElement>("[data-cv-storage-caption]");
-  // This is the visible index size. The library API does not expose the user's quota.
-  if (caption) caption.textContent = canReadCurrentAccess() ? `${formatBytes(totalBytes)} indexed` : "Unavailable";
+  // The library is a window of recent records, including shared files.
+  if (caption) caption.textContent = totalBytes === null
+    ? libraryLoading ? "Checking files…" : "Unavailable"
+    : `${formatBytes(totalBytes)} visible`;
 }
 
 function insightCard(label: string, value: string, detail: string, warning = false): string {
@@ -1808,8 +1811,8 @@ function flowTimelineItem(fileRecord: FileRecord): string {
 function renderInsightsBoard(): void {
   const container = document.querySelector<HTMLElement>("[data-cv-insights-board]");
   if (!container) return;
-  if (libraryLoading) {
-    container.innerHTML = `<div class="insight-board-empty">Loading vault intelligence...</div>`;
+  if (libraryLoading || !canReadCurrentAccess() || (configurationMissing && !previewMode)) {
+    container.innerHTML = `<div class="insight-board-empty">${libraryLoading ? "Loading file summary…" : "File summary unavailable."}</div>`;
     return;
   }
 
@@ -1822,10 +1825,10 @@ function renderInsightsBoard(): void {
   container.innerHTML = `
     <section class="storage-map" aria-label="Storage by project">
       <header>
-        <h3>Project storage</h3>
+        <h3>Visible size by project</h3>
         <span>${formatBytes(summary.totalBytes)}</span>
       </header>
-      <div>${projectRows || `<p class="insight-board-empty">No project storage yet.</p>`}</div>
+      <div>${projectRows || `<p class="insight-board-empty">No files visible in this index.</p>`}</div>
     </section>
     <section class="tag-distribution" aria-label="Tag distribution">
       <header>

@@ -45,7 +45,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const quotaBytes = storageQuotaBytesForPlan(billing.plan, env);
     const usage = await storageUsage(db, access, quotaBytes);
     if (usage.usedBytes + draft.file.sizeBytes > quotaBytes) {
-      throw new HttpError("File storage quota exceeded. Upgrade the plan or remove files before uploading.", 402, "STORAGE_QUOTA_EXCEEDED", {
+      throw new HttpError("This file would exceed the Files storage limit. Try a smaller file, free up space or contact support.", 402, "STORAGE_QUOTA_EXCEEDED", {
         plan: billing.plan,
         quotaBytes,
         usedBytes: usage.usedBytes,

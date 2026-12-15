@@ -44,22 +44,33 @@ async function listActiveFolderRows(db: D1Database): Promise<{ results: unknown[
   }
 }
 
+// D1 allows 100 bound parameters per statement. These two queries bind only IDs.
+function* fileIdBatches(fileIds: string[]) {
+  const ids = [...new Set(fileIds)];
+  const batchSize = 100;
+  for (let start = 0; start < ids.length; start += batchSize) {
+    yield ids.slice(start, start + batchSize);
+  }
+}
+
 export async function mapFilesWithTags(db: D1Database, fileRows: Record<string, unknown>[]): Promise<FileRecord[]> {
   if (fileRows.length === 0) return [];
 
   const ids = fileRows.map((row) => String(row.id));
-  const placeholders = ids.map(() => "?").join(",");
-  const tagResult = await db
-    .prepare(`SELECT ft.file_id, t.* FROM file_tags ft JOIN tags t ON t.id = ft.tag_id WHERE ft.file_id IN (${placeholders})`)
-    .bind(...ids)
-    .all();
   const tagsByFile = new Map<string, TagRecord[]>();
+  for (const batch of fileIdBatches(ids)) {
+    const placeholders = batch.map(() => "?").join(",");
+    const tagResult = await db
+      .prepare(`SELECT ft.file_id, t.* FROM file_tags ft JOIN tags t ON t.id = ft.tag_id WHERE ft.file_id IN (${placeholders})`)
+      .bind(...batch)
+      .all();
 
-  for (const row of tagResult.results as Record<string, unknown>[]) {
-    const fileId = String(row.file_id);
-    const current = tagsByFile.get(fileId) ?? [];
-    current.push(mapTag(row));
-    tagsByFile.set(fileId, current);
+    for (const row of tagResult.results as Record<string, unknown>[]) {
+      const fileId = String(row.file_id);
+      const current = tagsByFile.get(fileId) ?? [];
+      current.push(mapTag(row));
+      tagsByFile.set(fileId, current);
+    }
   }
 
   const roleIdsByFile = await listFileRoleAccess(db, ids);
@@ -72,23 +83,23 @@ export async function mapFilesWithTags(db: D1Database, fileRows: Record<string, 
 
 export async function listFileRoleAccess(db: D1Database, fileIds: string[]): Promise<Map<string, string[]>> {
   const roleIdsByFile = new Map<string, string[]>();
-  if (fileIds.length === 0) return roleIdsByFile;
-
-  const placeholders = fileIds.map(() => "?").join(",");
   try {
-    const result = await db
-      .prepare(`SELECT file_id, role_id FROM file_role_access WHERE file_id IN (${placeholders}) ORDER BY role_id`)
-      .bind(...fileIds)
-      .all();
+    for (const batch of fileIdBatches(fileIds)) {
+      const placeholders = batch.map(() => "?").join(",");
+      const result = await db
+        .prepare(`SELECT file_id, role_id FROM file_role_access WHERE file_id IN (${placeholders}) ORDER BY role_id`)
+        .bind(...batch)
+        .all();
 
-    for (const row of result.results as Record<string, unknown>[]) {
-      const fileId = String(row.file_id);
-      const current = roleIdsByFile.get(fileId) ?? [];
-      current.push(String(row.role_id));
-      roleIdsByFile.set(fileId, current);
+      for (const row of result.results as Record<string, unknown>[]) {
+        const fileId = String(row.file_id);
+        const current = roleIdsByFile.get(fileId) ?? [];
+        current.push(String(row.role_id));
+        roleIdsByFile.set(fileId, current);
+      }
     }
   } catch (error) {
-    if (error instanceof Error && error.message.includes("no such table: file_role_access")) return roleIdsByFile;
+    if (error instanceof Error && error.message.includes("no such table: file_role_access")) return new Map();
     throw error;
   }
 
